@@ -11,6 +11,8 @@ export type {
 export type {
   LogFileStatus,
   LogFileSummary,
+  LogRecordVisitor,
+  LogRecordFilter,
   LogClearResult,
   LogClearSuccess,
   LogClearPartial,

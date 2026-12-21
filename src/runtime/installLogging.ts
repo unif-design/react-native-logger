@@ -285,6 +285,9 @@ export function installLogging(options: LoggingOptions): LogRuntime {
           }
           return { value };
         } catch (error) {
+          // 文件适配器可能已将回调异常转成摘要或快照失败，原身份失效优先。
+          if (disposed || expectedEpoch !== identityEpoch)
+            return { error: scopeError(expectedEpoch) };
           return { error };
         }
       },
@@ -295,6 +298,18 @@ export function installLogging(options: LoggingOptions): LogRuntime {
       if ('error' in result) throw result.error;
       return result.value;
     });
+  }
+
+  // 身份周期在文件重新绑定前就会变化，不能将迟到的元数据交给原回调。
+  function scopedCallback<T>(
+    callback?: (timestamp: string, level: string, bytes: number) => T,
+  ) {
+    if (!callback) return undefined;
+    const epoch = identityEpoch;
+    return (timestamp: string, level: string, bytes: number) => {
+      if (disposed || epoch !== identityEpoch) throw scopeError(epoch);
+      return callback(timestamp, level, bytes);
+    };
   }
 
   const runtime: LogRuntime = {
@@ -451,9 +466,11 @@ export function installLogging(options: LoggingOptions): LogRuntime {
         fail('logger.flush_failed', error, expectedEpoch);
       });
     },
-    readSummary: () => management(() => files.readSummary()),
+    readSummary: (visit) =>
+      management(() => files.readSummary(scopedCallback(visit))),
     clear: () => management(() => files.clear()),
-    createSnapshot: () => management(() => files.createSnapshot()),
+    createSnapshot: (include) =>
+      management(() => files.createSnapshot(scopedCallback(include))),
     readSnapshot: (snapshot) =>
       management(() => files.readSnapshot(snapshot), undefined, snapshot),
     releaseSnapshot: (snapshot) =>

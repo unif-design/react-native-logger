@@ -534,3 +534,49 @@ test.each(['clear', 'readSummary'] as const)(
     expect(files[method]).not.toHaveBeenCalled();
   },
 );
+
+test('管理句柄透传记录回调，切换身份后不再交付旧元数据', async () => {
+  install();
+  await handle.setOwner('A');
+  const visit = jest.fn(),
+    include = jest.fn(() => true);
+  jest.mocked(files.readSummary).mockImplementation(async (fn) => {
+    fn!('time', 'info', 42);
+    return { fileCount: 1, bytes: 42 };
+  });
+  jest.mocked(files.createSnapshot).mockImplementation(async (fn) => {
+    expect(fn!('time', 'warn', 13)).toBe(true);
+    return { id: 'snapshot', bytes: 13, identityEpoch: 'A' };
+  });
+  await handle.readSummary(visit);
+  await handle.createSnapshot(include);
+  expect(visit).toHaveBeenCalledWith('time', 'info', 42);
+  expect(include).toHaveBeenCalledWith('time', 'warn', 13);
+  const old = jest.mocked(files.readSummary).mock.calls[0][0]!;
+  await handle.setOwner('B');
+  expect(() => old('late', 'info', 34)).toThrow();
+  expect(visit).toHaveBeenCalledTimes(1);
+});
+
+test('旧周期被文件适配器映射为摘要失败时仍交付身份失效', async () => {
+  install();
+  await handle.setOwner('A');
+  let switching: Promise<void> | undefined;
+  const visit = jest.fn();
+  jest.mocked(files.readSummary).mockImplementation(async (fn) => {
+    switching = handle.setOwner('B');
+    try {
+      fn!('late', 'info', 42);
+    } catch {
+      throw Object.assign(new Error('summary'), {
+        code: 'logger.files.summary_failed',
+      });
+    }
+    return { fileCount: 1, bytes: 42 };
+  });
+  await expect(handle.readSummary(visit)).rejects.toMatchObject({
+    code: 'logger.files.identity_changed',
+  });
+  await switching;
+  expect(visit).not.toHaveBeenCalled();
+});
