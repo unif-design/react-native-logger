@@ -368,9 +368,11 @@ describe('摘要统计与快照筛选', () => {
       await expect(disk.store.readSummary(fail)).rejects.toMatchObject({
         code: 'logger.files.summary_failed',
       });
+      expect(disk.store.getStatus().lastFailure?.phase).toBe('summary_visit');
       await expect(disk.store.createSnapshot(fail)).rejects.toMatchObject({
         code: 'logger.files.snapshot_failed',
       });
+      expect(disk.store.getStatus().lastFailure?.phase).toBe('snapshot_filter');
       expect(disk.snapshotNames()).toEqual([]);
       expect(disk.store.getStatus().corruptedLines).toBe(0);
     } finally {

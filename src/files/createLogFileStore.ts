@@ -475,10 +475,13 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
           throw createLogFileError(LOG_FILE_FAILURES.summary);
         }
         if (visit) {
+          let phase = 'summary';
           try {
             for (const file of files) {
+              phase = 'summary';
               const text = await io.read(file.name);
               assertBound(expected);
+              phase = 'summary_visit';
               readLogSnapshotContent(
                 text,
                 limits.recordBytes,
@@ -491,7 +494,7 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
             }
           } catch (error) {
             assertBound(expected);
-            lastFailure = { phase: 'summary', ...getFailureDiagnostics(error) };
+            lastFailure = { phase, ...getFailureDiagnostics(error) };
             throw createLogFileError(LOG_FILE_FAILURES.summary);
           }
         }
@@ -565,6 +568,7 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
         }
         let name: string | undefined;
         let sourceFlushed = false;
+        let phase = 'snapshot';
         try {
           await scan(expected, true);
           await pruneSnapshots(expected);
@@ -581,7 +585,9 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
           const filter =
             include &&
             ((timestamp: string, level: string, bytes: number) => {
+              phase = 'snapshot_filter';
               const selected = include(timestamp, level, bytes);
+              phase = 'snapshot';
               assertCurrent(expected);
               return selected;
             });
@@ -649,7 +655,7 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
           if (sourceFlushed) {
             lastFailureCode = LOG_FILE_FAILURES.snapshot;
             lastFailure = {
-              phase: 'snapshot',
+              phase,
               ...getFailureDiagnostics(error),
             };
           } else {

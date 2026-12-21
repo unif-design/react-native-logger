@@ -285,6 +285,9 @@ export function installLogging(options: LoggingOptions): LogRuntime {
           }
           return { value };
         } catch (error) {
+          // 文件适配器可能已将回调异常转成摘要或快照失败，原身份失效优先。
+          if (disposed || expectedEpoch !== identityEpoch)
+            return { error: scopeError(expectedEpoch) };
           return { error };
         }
       },
