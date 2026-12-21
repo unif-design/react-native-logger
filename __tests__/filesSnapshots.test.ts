@@ -301,3 +301,107 @@ describe('日志快照的身份与资源归属', () => {
     expect(disk.snapshotNames()).toHaveLength(1);
   });
 });
+
+describe('摘要统计与快照筛选', () => {
+  const early = '2026-12-18T01:41:00.000Z';
+  const late = '2026-12-21T01:41:00.000Z';
+  const first =
+    JSON.stringify({ timestamp: early, level: 'warn', event: '中文' }) + '\n';
+  const second =
+    JSON.stringify({ timestamp: late, level: 'error', event: 'recent' }) + '\n';
+  const legacy = '{"event":"legacy"}\n';
+  function create() {
+    const disk = createMemoryIO({
+      [sourceName('hash-a')]: first + 'bad\n' + second + legacy + 'partial',
+      [sourceName('hash-b')]: second,
+    });
+    const store = createLogFileStore({
+      io: disk.io,
+      createId: () => 'filter',
+      now: () => 1_750_000_000_000,
+    });
+    return { ...disk, store };
+  }
+
+  test('摘要默认只列文件，统计和筛选沿用同一行校验与 UTF-8 字节边界', async () => {
+    const disk = create();
+    const { store } = disk;
+    try {
+      await store.setOwner('hash-a', 'a');
+      const summary = await store.readSummary();
+      expect(
+        disk.operations.filter(({ operation }) => operation === 'read'),
+      ).toHaveLength(0);
+      const visitor = jest.fn();
+      expect(await store.readSummary(visitor)).toEqual(summary);
+      expect(visitor.mock.calls).toEqual([
+        [early, 'warn', Buffer.byteLength(first)],
+        [late, 'error', Buffer.byteLength(second)],
+        ['', '', Buffer.byteLength(legacy)],
+      ]);
+      expect(disk.snapshotNames()).toEqual([]);
+      expect(store.getStatus().corruptedLines).toBe(0);
+      const snapshot = await store.createSnapshot((time) => time >= late);
+      expect(await store.readSnapshot(snapshot)).toBe(second);
+      expect(snapshot.bytes).toBe(Buffer.byteLength(second));
+      expect(store.getStatus().corruptedLines).toBe(2);
+      await store.releaseSnapshot(snapshot);
+      const empty = await store.createSnapshot(() => false);
+      expect(empty.bytes).toBe(0);
+      await store.releaseSnapshot(empty);
+      const full = await store.createSnapshot();
+      expect(await store.readSnapshot(full)).toBe(first + second + legacy);
+      await store.releaseSnapshot(full);
+      expect(disk.snapshotNames()).toEqual([]);
+    } finally {
+      store.dispose();
+    }
+  });
+
+  test('回调失败不生成部分快照、不误计损坏，也不能转为全量分享', async () => {
+    const disk = create();
+    try {
+      await disk.store.setOwner('hash-a', 'a');
+      const fail = () => {
+        throw new Error('callback failed');
+      };
+      await expect(disk.store.readSummary(fail)).rejects.toMatchObject({
+        code: 'logger.files.summary_failed',
+      });
+      await expect(disk.store.createSnapshot(fail)).rejects.toMatchObject({
+        code: 'logger.files.snapshot_failed',
+      });
+      expect(disk.snapshotNames()).toEqual([]);
+      expect(disk.store.getStatus().corruptedLines).toBe(0);
+    } finally {
+      disk.store.dispose();
+    }
+  });
+
+  test('元数据读取途中换身份，旧访问器不会收到迟到记录', async () => {
+    const disk = create();
+    try {
+      await disk.store.setOwner('hash-a', 'a');
+      const started = deferred(),
+        finish = deferred();
+      disk.control.before = async (operation) => {
+        if (operation === 'read') {
+          started.resolve();
+          await finish.promise;
+        }
+      };
+      const visitor = jest.fn();
+      const old = disk.store.readSummary(visitor);
+      await started.promise;
+      const switching = disk.store.setOwner('hash-b', 'b');
+      finish.resolve();
+      await expect(old).rejects.toMatchObject({
+        code: 'logger.files.identity_changed',
+      });
+      await switching;
+      expect(visitor).not.toHaveBeenCalled();
+    } finally {
+      disk.store.dispose();
+    }
+  });
+});

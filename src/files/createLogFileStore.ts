@@ -463,7 +463,7 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
       lastFailureCode,
       ...(lastFailure ? { lastFailure: { ...lastFailure } } : {}),
     }),
-    async readSummary() {
+    async readSummary(visit) {
       const expected = generation;
       const target = partition;
       assertBound(expected);
@@ -473,6 +473,27 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
         const bytes = sumBy(files, (file) => file.bytes);
         if (!Number.isSafeInteger(bytes)) {
           throw createLogFileError(LOG_FILE_FAILURES.summary);
+        }
+        if (visit) {
+          try {
+            for (const file of files) {
+              const text = await io.read(file.name);
+              assertBound(expected);
+              readLogSnapshotContent(
+                text,
+                limits.recordBytes,
+                (timestamp, level, size) => {
+                  visit(timestamp, level, size);
+                  assertBound(expected);
+                  return false;
+                },
+              );
+            }
+          } catch (error) {
+            assertBound(expected);
+            lastFailure = { phase: 'summary', ...getFailureDiagnostics(error) };
+            throw createLogFileError(LOG_FILE_FAILURES.summary);
+          }
         }
         return { fileCount: files.length, bytes };
       });
@@ -535,7 +556,7 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
         }
       });
     },
-    createSnapshot() {
+    createSnapshot(include) {
       const expected = generation;
       return enqueue(async () => {
         assertCurrent(expected);
@@ -557,6 +578,13 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
           }
           await drain(expected);
           sourceFlushed = true;
+          const filter =
+            include &&
+            ((timestamp: string, level: string, bytes: number) => {
+              const selected = include(timestamp, level, bytes);
+              assertCurrent(expected);
+              return selected;
+            });
           const parts: string[] = [];
           let badLines = 0;
           for (const segment of segments.filter(
@@ -564,7 +592,11 @@ export function createLogFileStore(options: LogFileStoreOptions): LogFileStore {
           )) {
             const text = await io.read(segment.name);
             assertCurrent(expected);
-            const content = readLogSnapshotContent(text, limits.recordBytes);
+            const content = readLogSnapshotContent(
+              text,
+              limits.recordBytes,
+              filter,
+            );
             parts.push(content.text);
             badLines += content.corruptedLines;
           }

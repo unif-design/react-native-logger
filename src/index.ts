@@ -18,6 +18,8 @@ export type {
   LogFileStore,
   LogFileStatus,
   LogFileSummary,
+  LogRecordVisitor,
+  LogRecordFilter,
   LogClearResult,
   LogSnapshotFile,
   LogFileManagement,

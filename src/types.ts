@@ -234,14 +234,24 @@ export interface LogSnapshotFile {
   release(): Promise<void>;
 }
 
+/** 仅提供完整有效行的时间、级别及含换行符的 UTF-8 字节数。 */
+export type LogRecordVisitor = (
+  timestamp: string,
+  level: string,
+  bytes: number,
+) => void;
+export type LogRecordFilter = (
+  ...args: Parameters<LogRecordVisitor>
+) => boolean;
+
 export interface LogFileStore {
   setOwner(ownerKey: string | null, identityEpoch: string): Promise<void>;
   append(entry: LogWrite): void;
   flush(): Promise<void>;
   getStatus(): LogFileStatus;
-  readSummary(): Promise<LogFileSummary>;
+  readSummary(visit?: LogRecordVisitor): Promise<LogFileSummary>;
   clear(): Promise<LogClearResult>;
-  createSnapshot(): Promise<LogSnapshot>;
+  createSnapshot(include?: LogRecordFilter): Promise<LogSnapshot>;
   readSnapshot(snapshot: LogSnapshot): Promise<string>;
   releaseSnapshot(snapshot: LogSnapshot): Promise<void>;
   takeSnapshotFile(snapshot: LogSnapshot): Promise<LogSnapshotFile>;
@@ -250,11 +260,10 @@ export interface LogFileStore {
 
 export interface LoggingHandle extends Pick<
   LogFileStore,
-  'readSummary' | 'clear' | 'takeSnapshotFile'
+  'readSummary' | 'clear' | 'createSnapshot' | 'takeSnapshotFile'
 > {
   setOwner(ownerKey: string | null): Promise<void>;
   flush(): Promise<void>;
-  createSnapshot(): Promise<LogSnapshot>;
   readSnapshot(snapshot: LogSnapshot): Promise<string>;
   releaseSnapshot(snapshot: LogSnapshot): Promise<void>;
   dispose(): void;

@@ -53,15 +53,46 @@ Web 使用有界内存。`flush()` 无磁盘写入；`readSummary`、快照和�
 | ---------------------------- | -------------------------- | ------------------------------------------------------- |
 | `setOwner(ownerKey)`         | Promise void               | 安装句柄使用单参数；匿名为 null，切换身份使旧上下文失效 |
 | `flush()`                    | Promise void               | 请求刷出待写队列；结合健康状态确认是否失败              |
-| `readSummary()`              | `Promise<LogFileSummary>`  | 当前身份的 `fileCount` 与 `bytes`；失败拒绝             |
+| `readSummary(visit?)`        | `Promise<LogFileSummary>`  | 当前身份的 `fileCount` 与 `bytes`；失败拒绝             |
 | `clear()`                    | `Promise<LogClearResult>`  | success、partial 或 failed，按实际结果反馈              |
-| `createSnapshot()`           | `Promise<LogSnapshot>`     | 当前实例与身份的只读句柄，含 id、bytes、identityEpoch   |
+| `createSnapshot(include?)`   | `Promise<LogSnapshot>`     | 当前实例与身份的只读句柄，含 id、bytes、identityEpoch   |
 | `readSnapshot(snapshot)`     | Promise string             | 读取受控 JSONL；过期、错误身份或读取失败会拒绝          |
 | `releaseSnapshot(snapshot)`  | Promise void               | 删除尚未交付的快照；失败可重试                          |
 | `takeSnapshotFile(snapshot)` | `Promise<LogSnapshotFile>` | 转移文件所有权，原快照句柄立即失效                      |
 | `dispose()`                  | void                       | 释放本实例；不会替接收方释放已交付文件                  |
 
 `LogClearResult`：success 仅含 `status`；partial 还含 `removedFiles`、`remainingFiles`、`message`；failed 含 `code`、`message`。不要将 partial 当作全部清理完成。
+
+## 统计与筛选
+
+不传参数时，`readSummary()` 只列出当前身份的源文件，`createSnapshot()` 保留所有有效记录。传入回调后，内置文件存储按文件逐行处理。两个回调都只接收时间戳、日志级别和含换行符的 UTF-8 字节数，旧记录缺少时间或级别时对应值为空字符串。
+
+`readSummary(visit)` 的同步回调用于累计统计。摘要返回值仍是源文件总数和总字节数。读取不生成快照，也不增加损坏计数。请在读取成功后再采用累计结果，身份切换或读取失败时丢弃本次统计。
+
+`createSnapshot(include)` 只保留同步回调返回 `true` 的有效行。筛掉的记录不算损坏，没有匹配项时仍需释放零字节快照。回调抛错会中止操作。自定义文件存储也需要实现回调契约才能支持筛选。
+
+```ts
+import type { LoggingHandle } from '@unif/react-native-logger';
+
+export async function recentLogs(logging: LoggingHandle) {
+  const end = Date.now();
+  const start = end - 24 * 60 * 60 * 1000;
+  const inRange = (timestamp: string) => {
+    const time = Date.parse(timestamp);
+    return time >= start && time <= end;
+  };
+  let estimatedBytes = 0;
+  await logging.readSummary((timestamp, _level, bytes) => {
+    if (inRange(timestamp)) estimatedBytes += bytes;
+  });
+  const snapshot = await logging.createSnapshot(inRange);
+  try {
+    return { estimatedBytes, bytes: snapshot.bytes };
+  } finally {
+    await logging.releaseSnapshot(snapshot);
+  }
+}
+```
 
 ## 文本快照
 
